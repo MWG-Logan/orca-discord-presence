@@ -1,0 +1,157 @@
+{
+  "manifestVersion": 2,
+  "id": "discord-presence",
+  "name": "Discord Rich Presence",
+  "version": "0.1.0",
+  "description": "Shows what you're doing in Orca as your Discord status: \"Swimming in {repo}\", running agent sessions, sessions in the past 24 hours, and how long you've been at it.",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "discord-presence",
+        "title": "Discord",
+        "icon": "activity",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "discordPresence.toggle",
+        "title": "Discord: Pause or resume Rich Presence"
+      },
+      {
+        "id": "discordPresence.reconnect",
+        "title": "Discord: Reconnect Rich Presence"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "presence",
+        "icon": "activity",
+        "text": "Discord",
+        "tooltip": "Discord Rich Presence",
+        "command": "discordPresence.toggle"
+      }
+    ],
+    "events": [
+      { "on": "workspace.changed" },
+      { "on": "agent.status.changed" }
+    ],
+    "settings": [
+      {
+        "key": "enabled",
+        "title": "Enabled",
+        "description": "Show your Orca activity in Discord. The status bar item toggles this too.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "clientId",
+        "title": "Discord application ID",
+        "description": "The Discord application the presence belongs to: its name is what Discord shows (\"Playing Orca\") and it holds the furnace art. The default is the shared Orca app; replace it with your own from discord.com/developers/applications to use your own name and art. Not a secret.",
+        "type": "string",
+        "default": "1578204994635567245",
+        "maxLength": 32
+      },
+      {
+        "key": "detailsTemplate",
+        "title": "Top line",
+        "description": "Placeholders: {repo}, {workspace}, {branch}, {agents}, {working}, {running}, {sessions24h}.",
+        "type": "string",
+        "default": "Swimming in {repo}",
+        "maxLength": 128
+      },
+      {
+        "key": "stateTemplate",
+        "title": "Second line",
+        "description": "Same placeholders. {running} is agent sessions running anywhere in Orca, {sessions24h} those active in the past 24 hours, {agents} reads like \"2 agents working\" in this workspace. Leave empty for no second line.",
+        "type": "string",
+        "default": "{running} running · {sessions24h} sessions in 24h",
+        "maxLength": 128
+      },
+      {
+        "key": "idleDetails",
+        "title": "Top line with no workspace open",
+        "type": "string",
+        "default": "Floating around",
+        "maxLength": 128
+      },
+      {
+        "key": "statusDisplay",
+        "title": "Member list shows",
+        "description": "What follows the verb in Discord's member list: \"app\" (Playing Orca), \"details\" (the top line: Playing Swimming in orca) or \"state\" (the second line). The profile card always shows both lines.",
+        "type": "string",
+        "default": "app",
+        "maxLength": 10
+      },
+      {
+        "key": "activityType",
+        "title": "Verb",
+        "description": "Discord only lets apps say \"playing\", \"listening\" (Listening to), \"watching\" or \"competing\" (Competing in). Try watching with Member list shows = details and Top line = {repo} for \"Watching orca\".",
+        "type": "string",
+        "default": "playing",
+        "maxLength": 10
+      },
+      {
+        "key": "hiddenRepos",
+        "title": "Hidden repos",
+        "description": "Comma-separated projects never shown in Discord: a name hides it on every host, name@local or name@ssh:host only there, * hides everything. They show as the name below instead, with no branch. The Discord panel in the right sidebar edits this list with a switch per project per host.",
+        "type": "string",
+        "default": "",
+        "maxLength": 2000
+      },
+      {
+        "key": "hiddenRepoName",
+        "title": "Name for hidden repos",
+        "type": "string",
+        "default": "the deep",
+        "maxLength": 64
+      },
+      {
+        "key": "showElapsed",
+        "title": "Show elapsed time",
+        "description": "Time since you switched to the current repo.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "largeImage",
+        "title": "Large image",
+        "description": "An art asset key uploaded to your Discord application (Rich Presence → Art Assets), or an https image URL. {heat} becomes the furnace's heat, 0 to 5: upload assets/furnace_0.png to furnace_5.png (Discord names them furnace_0 to furnace_5). Empty for none.",
+        "type": "string",
+        "default": "furnace_{heat}",
+        "maxLength": 300
+      },
+      {
+        "key": "largeText",
+        "title": "Large image hover text",
+        "description": "Same placeholders as the lines, plus {furnace} (\"1.2M tokens shoveled in (last 10 min)\"), {tokens} and {heat}.",
+        "type": "string",
+        "default": "{furnace}",
+        "maxLength": 128
+      },
+      {
+        "key": "furnaceFullBlast",
+        "title": "Furnace full blast (tokens per minute)",
+        "description": "Token rate, averaged over 10 minutes across all sessions, that shows the hottest frame. 0 (the default) is automatic: three quarters of your own busiest rate, fading by half each week. Heat 2 starts at a hundredth of full blast; 3 and 4 sit between on a log scale.",
+        "type": "integer",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 1000000000
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "agent:read" },
+    { "kind": "history:read" },
+    { "kind": "storage:own" },
+    { "kind": "settings:own" }
+  ]
+}
