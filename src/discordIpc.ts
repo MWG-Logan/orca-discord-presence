@@ -13,12 +13,14 @@ export const OP_PING = 3
 export const OP_PONG = 4
 
 export interface Activity {
+  /** Replaces the application's name on the card and after the verb. */
+  name?: string
   details?: string
   state?: string
   timestamps?: { start?: number }
   assets?: { large_image?: string; large_text?: string; small_image?: string; small_text?: string }
   type?: number
-  /** 0 shows the app name in the member list, 1 the `state`, 2 the `details`. */
+  /** 0 shows the name in the member list, 1 the `state`, 2 the `details`. */
   status_display_type?: number
 }
 

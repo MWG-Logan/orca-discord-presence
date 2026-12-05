@@ -12,7 +12,7 @@ const base: PresenceState = {
   discordUser: 'someone',
   lastError: null,
   hideAll: false,
-  preview: { details: 'Swimming in orca', state: '1 running · 3 sessions in 24h', image: 'furnace_2', hover: '12K tokens shoveled in (last 10 min)' },
+  preview: { name: 'Orca - Swimming in orca', details: '1 running · 3 sessions in 24h', state: '12K tokens in 10 min · 3.4M lifetime', image: 'furnace_2', hover: 'Heat 2/5: glowing' },
   multipleHosts: true,
   servers: [],
   projects: [
@@ -134,13 +134,13 @@ test('learns a remote host project from its workspace and names the host', async
   assert.equal(learned?.host, `runtime:${serverId}`)
   assert.equal(learned?.hostLabel, 'Remote host 0a1b2c3d')
   assert.equal(learned?.current, true)
-  assert.equal(state.preview?.details, 'Swimming in acme-api')
+  assert.equal(state.preview?.name, 'Orca - Swimming in acme-api')
   state = (await worker.request('presence.nameServer', { host: `runtime:${serverId}`, name: 'Work PC' })) as PresenceState
   assert.equal(state.projects.find((p) => p.learned)?.hostLabel, 'Work PC (remote host)')
   await worker.request('presence.setHidden', { name: 'acme-api', host: `runtime:${serverId}`, hidden: true })
   assert.equal(host.data().settings.hiddenRepos, `acme-api@runtime:${serverId}`)
   state = (await worker.request('presence.get')) as PresenceState
-  assert.equal(state.preview?.details, 'Swimming in the deep')
+  assert.equal(state.preview?.name, 'Orca - Swimming in the deep')
   state = (await worker.request('presence.forget', { name: 'acme-api', host: `runtime:${serverId}` })) as PresenceState
   assert.equal(state.projects.filter((p) => p.learned).length, 0)
   assert.deepEqual(worker.refusals, [])

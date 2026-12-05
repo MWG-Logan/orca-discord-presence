@@ -33,7 +33,7 @@ declare module 'orca' {
     /** Projects live on more than one host, so rows show where each one is. */
     multipleHosts: boolean
     /** What Discord shows now, or null while paused. */
-    preview: { details: string | null; state: string | null; image: string | null; hover: string | null } | null
+    preview: { name: string | null; details: string | null; state: string | null; image: string | null; hover: string | null } | null
     projects: PresenceProject[]
   }
 

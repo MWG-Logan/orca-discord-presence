@@ -4,9 +4,12 @@ import { describeFurnace, formatTokens } from './furnace'
 import { isHidden } from './hidden'
 
 export interface PresenceSettings {
+  /** The activity's name: what follows the verb ("Playing Orca - Swimming in orca"). */
+  nameTemplate: string
+  /** The name with no workspace open. */
+  idleName: string
   detailsTemplate: string
   stateTemplate: string
-  idleDetails: string
   hiddenRepos: string[]
   hiddenRepoName: string
   showElapsed: boolean
@@ -19,10 +22,13 @@ export interface PresenceSettings {
   furnaceFullBlast: number
 }
 
-/** The furnace's state: heat 0–5 and tokens added in its window. */
+/** The furnace's state: heat 0–5, tokens added in its window, and tokens ever. */
 export interface FurnaceInfo {
   level: number
   tokens: number
+  /** Every token seen on this computer; `lifetimeFloor` when older sessions were out of reach. */
+  lifetime?: number
+  lifetimeFloor?: boolean
   /** Agents working now: the hover says tokens are on their way before the first ones land. */
   working?: number
 }
@@ -61,9 +67,10 @@ export interface SessionStats {
 export const NO_SESSIONS: SessionStats = { running: 0, last24h: 0, truncated: false }
 
 export const DEFAULTS: PresenceSettings = {
-  detailsTemplate: 'Swimming in {repo}',
-  stateTemplate: '{running} running · {sessions24h} sessions in 24h',
-  idleDetails: 'Floating around',
+  nameTemplate: 'Orca - Swimming in {repo}',
+  idleName: 'Orca - Floating around',
+  detailsTemplate: '{running} running · {sessions24h} sessions in 24h',
+  stateTemplate: '{tokens} tokens in 10 min · {lifetime} lifetime',
   hiddenRepos: [],
   hiddenRepoName: 'the deep',
   showElapsed: true,
@@ -89,7 +96,7 @@ export function formatCount(n: number, floor = false): string {
 }
 
 /** Fills `{repo}`, `{workspace}`, `{branch}`, `{agents}`, `{working}`, `{running}`,
- *  `{sessions24h}`, `{heat}`, `{tokens}` and `{furnace}`; unknown names stay. */
+ *  `{sessions24h}`, `{heat}`, `{tokens}`, `{lifetime}` and `{furnace}`; unknown names stay. */
 export function fill(template: string, values: Record<string, string>): string {
   return template
     .replace(/\{(\w+)\}/g, (match, key: string) => (key in values ? values[key] : match))
@@ -129,9 +136,12 @@ export function buildActivity(
     sessions24h: formatCount(sessions.last24h, sessions.truncated),
     heat: String(furnace.level),
     tokens: formatTokens(furnace.tokens),
-    furnace: describeFurnace(furnace.tokens, furnace.working ?? 0)
+    lifetime: `${formatTokens(furnace.lifetime ?? 0)}${furnace.lifetimeFloor ? '+' : ''}`,
+    furnace: describeFurnace(furnace.level)
   }
-  activity.details = fitText(workspace ? fill(settings.detailsTemplate, values) : settings.idleDetails)
+  // Empty leaves the name to Discord: the application's own ("Orca").
+  activity.name = fitText(workspace ? fill(settings.nameTemplate, values) : fill(settings.idleName, values))
+  activity.details = fitText(fill(settings.detailsTemplate, values))
   activity.state = fitText(fill(settings.stateTemplate, values))
   if (settings.showElapsed && startedAt !== null) activity.timestamps = { start: startedAt }
   // Asset keys and URLs only take {heat}; the rest of the placeholders make no sense there.
@@ -152,9 +162,10 @@ export function readSettings(raw: Record<string, unknown>): PresenceSettings {
   const display = raw.statusDisplay
   const type = typeof raw.activityType === 'string' ? raw.activityType.trim().toLowerCase() : ''
   return {
+    nameTemplate: text('nameTemplate'),
+    idleName: text('idleName'),
     detailsTemplate: text('detailsTemplate'),
     stateTemplate: text('stateTemplate'),
-    idleDetails: text('idleDetails'),
     hiddenRepos:
       typeof raw.hiddenRepos === 'string'
         ? raw.hiddenRepos

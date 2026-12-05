@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "discord-presence",
   "name": "Discord Rich Presence",
-  "version": "0.2.0",
-  "description": "Shows what you're doing in Orca as your Discord status: \"Swimming in {repo}\", agents working right now, sessions in the past 24 hours, and a furnace fed by your tokens.",
+  "version": "0.3.0",
+  "description": "Shows what you're doing in Orca as your Discord status: \"Orca - Swimming in {repo}\", agents working right now, sessions in the past 24 hours, tokens lately and ever, and a furnace fed by them.",
   "engines": {
     "orca": ">=1.4.259"
   },
@@ -60,32 +60,40 @@
         "maxLength": 32
       },
       {
-        "key": "detailsTemplate",
-        "title": "Top line",
-        "description": "Placeholders: {repo}, {workspace}, {branch}, {agents}, {working}, {running}, {sessions24h}.",
+        "key": "nameTemplate",
+        "title": "Name",
+        "description": "Replaces the Discord application's name: the bold title on your profile card and what follows the verb in the member list (\"Playing Orca - Swimming in orca\"). Placeholders: {repo}, {workspace}, {branch}, {agents}, {working}, {running}, {sessions24h}, {tokens}, {lifetime}. Leave empty to show the application's own name.",
         "type": "string",
-        "default": "Swimming in {repo}",
+        "default": "Orca - Swimming in {repo}",
         "maxLength": 128
       },
       {
-        "key": "stateTemplate",
-        "title": "Second line",
-        "description": "Same placeholders. {running} is agents actively working anywhere in Orca (not idle or waiting on you), {sessions24h} those active in the past 24 hours, {agents} reads like \"2 agents working\" in this workspace. Leave empty for no second line.",
+        "key": "idleName",
+        "title": "Name with no workspace open",
+        "type": "string",
+        "default": "Orca - Floating around",
+        "maxLength": 128
+      },
+      {
+        "key": "detailsTemplate",
+        "title": "First line",
+        "description": "Same placeholders. {running} is agents actively working anywhere in Orca (not idle or waiting on you), {sessions24h} those active in the past 24 hours, {agents} reads like \"2 agents working\" in this workspace. Leave empty for no first line.",
         "type": "string",
         "default": "{running} running · {sessions24h} sessions in 24h",
         "maxLength": 128
       },
       {
-        "key": "idleDetails",
-        "title": "Top line with no workspace open",
+        "key": "stateTemplate",
+        "title": "Second line",
+        "description": "Same placeholders. {tokens} is tokens added in the last 10 minutes, {lifetime} every token this computer's agent sessions have used (a + means older sessions were out of reach when counting started). Leave empty for no second line.",
         "type": "string",
-        "default": "Floating around",
+        "default": "{tokens} tokens in 10 min · {lifetime} lifetime",
         "maxLength": 128
       },
       {
         "key": "statusDisplay",
         "title": "Member list shows",
-        "description": "What follows the verb in Discord's member list: \"app\" (Playing Orca), \"details\" (the top line: Playing Swimming in orca) or \"state\" (the second line). The profile card always shows both lines.",
+        "description": "What follows the verb in Discord's member list: \"app\" (the name: Playing Orca - Swimming in orca), \"details\" (the first line) or \"state\" (the second line). The profile card always shows all three.",
         "type": "string",
         "default": "app",
         "maxLength": 10
@@ -93,7 +101,7 @@
       {
         "key": "activityType",
         "title": "Verb",
-        "description": "Discord only lets apps say \"playing\", \"listening\" (Listening to), \"watching\" or \"competing\" (Competing in). Try watching with Member list shows = details and Top line = {repo} for \"Watching orca\".",
+        "description": "Discord only lets apps say \"playing\", \"listening\" (Listening to), \"watching\" or \"competing\" (Competing in). Try watching with Name = {repo} for \"Watching orca\".",
         "type": "string",
         "default": "playing",
         "maxLength": 10
@@ -131,7 +139,7 @@
       {
         "key": "largeText",
         "title": "Large image hover text",
-        "description": "Same placeholders as the lines, plus {furnace} (\"1.2M tokens shoveled in (last 10 min)\"), {tokens} and {heat}.",
+        "description": "Same placeholders as the lines, plus {furnace} (\"Heat 3/5: burning\") and {heat} (0 to 5).",
         "type": "string",
         "default": "{furnace}",
         "maxLength": 128

@@ -104,8 +104,8 @@ test('connects and swims in the focused repo', async () => {
   assert.equal(sent[0]?.data.client_id, '1234567890')
   const set = sent.find((f) => f.data?.cmd === 'SET_ACTIVITY')
   assert.equal(set?.data.args.pid, 42)
-  assert.equal(set?.data.args.activity.details, 'Swimming in orca')
-  assert.equal(set?.data.args.activity.state, '1 running · 4 sessions in 24h')
+  assert.equal(set?.data.args.activity.name, 'Orca - Swimming in orca')
+  assert.equal(set?.data.args.activity.details, '1 running · 4 sessions in 24h')
   const asked = (host.callsOf('agents.list') as { workspaceId?: string }[]).map((p) => p.workspaceId)
   assert.ok(!asked.includes('w2'), 'a workspace Orca does not flag as working is not asked')
   const item = host.callsOf('statusBar.update').at(-1) as { tone: string }
@@ -146,7 +146,8 @@ test('asks each active workspace when the newest 200 sessions do not cover the d
   const worker = await mountWorker(main, { host })
   await until(() => /250\+/.test((host.callsOf('statusBar.update').at(-1) as { tooltip?: string } | undefined)?.tooltip ?? ''))
   const asked = host.callsOf('agent.listSessions') as { workspaceId?: string }[]
-  assert.deepEqual(asked.map((p) => p.workspaceId ?? 'all'), ['all', 'w1'])
+  // The first lifetime count asks every workspace, not only those active today.
+  assert.deepEqual(asked.map((p) => p.workspaceId ?? 'all').slice(0, 3), ['all', 'w1', 'w2'])
   const item = host.callsOf('statusBar.update').at(-1) as { tooltip: string }
   assert.match(item.tooltip, /2 running · 250\+ sessions in 24h/)
   assert.deepEqual(worker.refusals, [])
@@ -186,13 +187,13 @@ test('the furnace re-reads token totals every few seconds while agents work', as
     }
   })
   const worker = await mountWorker(main, { host })
-  const hover = () =>
-    sent.filter((f) => f.data?.cmd === 'SET_ACTIVITY').at(-1)?.data.args.activity.assets?.large_text as string | undefined
-  await until(() => hover() !== undefined)
-  assert.equal(hover(), 'Agents working, tokens incoming', 'not cold while an agent works, even on the baseline read')
+  const last = () => sent.filter((f) => f.data?.cmd === 'SET_ACTIVITY').at(-1)?.data.args.activity
+  await until(() => last()?.assets?.large_text !== undefined)
+  assert.equal(last().assets.large_text, 'Heat 1/5: embers', 'not cold while an agent works, even on the baseline read')
+  assert.match(last().state, /^0 tokens in 10 min/)
   // No agent event and well before the 15 s tick: only the 5 s furnace poll can warm it.
   await new Promise((resolve) => setTimeout(resolve, 5_600))
-  assert.match(hover() ?? '', /^\d+K tokens shoveled in \(last 10 min\)$/)
+  assert.match(last().state ?? '', /^\d+K tokens in 10 min/)
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })
@@ -213,7 +214,7 @@ test('a restart keeps the furnace warm instead of starting cold', async () => {
   const worker = await mountWorker(main, { host })
   await until(() => sent.some((f) => f.data?.cmd === 'SET_ACTIVITY'))
   const activity = sent.filter((f) => f.data?.cmd === 'SET_ACTIVITY').at(-1)?.data.args.activity
-  assert.equal(activity.assets.large_text, '120K tokens shoveled in (last 10 min)')
+  assert.match(activity.state, /^120K tokens in 10 min/)
   assert.notEqual(activity.assets.large_image, 'furnace_0')
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()

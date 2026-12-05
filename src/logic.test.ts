@@ -3,6 +3,7 @@ import { assert, test } from 'orca/testing'
 import { decodeFrames, encodeFrame, OP_FRAME } from './discordIpc'
 import { AUTO_FLOOR, describeFurnace, emptyMeter, readMeter, resumeMeter, formatTokens, fullBlastFor, furnaceLevel, notePeak, heatLevel, observe, recentTokens, WINDOW_MS } from './furnace'
 import { countSessions } from './sessions'
+import { emptyLifetime, lifetimeTotal, MAX_TRACKED, observeLifetime, readLifetime, RETIRE_AFTER_MS } from './lifetime'
 import { learn, parseRemoteWorkspace } from './remote'
 import { hostLabel, isHidden, parseEntry, setHidden } from './hidden'
 import { buildActivity, DEFAULTS, describeAgents, fill, fitText, readSettings } from './presence'
@@ -16,12 +17,15 @@ test('swims in the repo by default', () => {
     last24h: 27583,
     truncated: false
   })
-  assert.equal(activity.details, 'Swimming in orca')
-  assert.equal(activity.state, '7 running · 27,583 sessions in 24h')
+  assert.equal(activity.name, 'Orca - Swimming in orca')
+  assert.equal(activity.details, '7 running · 27,583 sessions in 24h')
+  assert.equal(activity.state, '0 tokens in 10 min · 0 lifetime')
   assert.deepEqual(activity.timestamps, { start: 1000 })
-  assert.deepEqual(activity.assets, { large_image: 'furnace_0', large_text: 'The furnace is cold' })
-  const hot = buildActivity(DEFAULTS, ws, none, null, undefined, { level: 4, tokens: 1_234_567 })
-  assert.deepEqual(hot.assets, { large_image: 'furnace_4', large_text: '1.2M tokens shoveled in (last 10 min)' })
+  assert.deepEqual(activity.assets, { large_image: 'furnace_0', large_text: 'Heat 0/5: cold' })
+  const hot = buildActivity(DEFAULTS, ws, none, null, undefined, { level: 4, tokens: 1_234_567, lifetime: 2.4e9, lifetimeFloor: true })
+  assert.deepEqual(hot.assets, { large_image: 'furnace_4', large_text: 'Heat 4/5: roaring' })
+  assert.equal(hot.state, '1.2M tokens in 10 min · 2.4B+ lifetime')
+  assert.equal(buildActivity({ ...DEFAULTS, nameTemplate: '' }, ws, none, null).name, undefined, 'empty leaves the app name')
   assert.equal(activity.status_display_type, 0)
   assert.equal(activity.type, 0)
   assert.equal(buildActivity({ ...DEFAULTS, activityType: 'watching', statusDisplay: 'details' }, ws, none, null).type, 3)
@@ -39,7 +43,7 @@ test('leaves out an empty second line and trims dangling separators', () => {
   assert.equal(activity.state, 'feature/thing')
   assert.equal(buildActivity({ ...DEFAULTS, stateTemplate: '{agents}' }, ws, none, null).state, undefined)
   assert.equal(
-    buildActivity(DEFAULTS, ws, none, null, { running: 0, last24h: 1000, truncated: true }).state,
+    buildActivity(DEFAULTS, ws, none, null, { running: 0, last24h: 1000, truncated: true }).details,
     '0 running · 1,000+ sessions in 24h'
   )
   assert.equal(buildActivity(DEFAULTS, ws, none, null).timestamps, undefined)
@@ -48,15 +52,15 @@ test('leaves out an empty second line and trims dangling separators', () => {
 test('hides listed repos, branch included', () => {
   const settings = { ...DEFAULTS, hiddenRepos: ['ORCA'], stateTemplate: 'on {branch}' }
   const activity = buildActivity(settings, ws, none, null)
-  assert.equal(activity.details, 'Swimming in the deep')
+  assert.equal(activity.name, 'Orca - Swimming in the deep')
   assert.equal(activity.state, 'on')
-  assert.equal(buildActivity({ ...DEFAULTS, hiddenRepos: ['*'] }, ws, none, null).details, 'Swimming in the deep')
+  assert.equal(buildActivity({ ...DEFAULTS, hiddenRepos: ['*'] }, ws, none, null).name, 'Orca - Swimming in the deep')
 })
 
 test('idles with no workspace', () => {
   const idle = buildActivity(DEFAULTS, null, none, null, { running: 1, last24h: 3, truncated: false })
-  assert.equal(idle.details, 'Floating around')
-  assert.equal(idle.state, '1 running · 3 sessions in 24h')
+  assert.equal(idle.name, 'Orca - Floating around')
+  assert.equal(idle.details, '1 running · 3 sessions in 24h')
 })
 
 test('fits Discord text limits', () => {
@@ -72,7 +76,8 @@ test('reads settings defensively', () => {
   assert.equal(s.activityType, 'playing', 'streaming is not settable by apps')
   assert.equal(readSettings({ activityType: ' Competing ' }).activityType, 'competing')
   assert.equal(s.showElapsed, false)
-  assert.equal(s.detailsTemplate, 'Swimming in {repo}')
+  assert.equal(s.detailsTemplate, DEFAULTS.detailsTemplate)
+  assert.equal(s.nameTemplate, 'Orca - Swimming in {repo}')
 })
 
 test('round-trips Discord frames, split across reads', () => {
@@ -157,10 +162,10 @@ test('hides per host or everywhere', () => {
   assert.deepEqual(setHidden(['ClientCo'], 'ClientCo', 'ssh:a', false, ['local', 'ssh:a', 'ssh:b']), ['ClientCo@local', 'ClientCo@ssh:b'])
   assert.deepEqual(setHidden([], 'x', 'ssh:a', true, ['ssh:a']), ['x@ssh:a'])
   assert.equal(hostLabel('ssh:devbox'), 'devbox (SSH)')
-  assert.equal(buildActivity(DEFAULTS, { ...ws, host: 'ssh:devbox' }, none, null).details, 'Swimming in orca')
+  assert.equal(buildActivity(DEFAULTS, { ...ws, host: 'ssh:devbox' }, none, null).name, 'Orca - Swimming in orca')
   assert.equal(
-    buildActivity({ ...DEFAULTS, hiddenRepos: ['orca@ssh:devbox'] }, { ...ws, host: 'ssh:devbox' }, none, null).details,
-    'Swimming in the deep'
+    buildActivity({ ...DEFAULTS, hiddenRepos: ['orca@ssh:devbox'] }, { ...ws, host: 'ssh:devbox' }, none, null).name,
+    'Orca - Swimming in the deep'
   )
 })
 
@@ -171,7 +176,7 @@ test('a workspace whose project is unknown never leaks its name', () => {
     none,
     null
   )
-  assert.equal(activity.details, 'Swimming in the deep')
+  assert.equal(activity.name, 'Orca - Swimming in the deep')
   assert.equal(activity.state, 'the deep on')
 })
 
@@ -201,9 +206,10 @@ test('the furnace is only cold when nothing is happening', () => {
   assert.equal(furnaceLevel(0, 500_000, 0), 0)
   assert.equal(furnaceLevel(0, 500_000, 2), 1, 'an agent working shows embers before tokens land')
   assert.equal(furnaceLevel(500_000, 500_000, 1), 5)
-  assert.equal(describeFurnace(0, 0), 'The furnace is cold')
-  assert.equal(describeFurnace(0, 1), 'Agents working, tokens incoming')
-  assert.equal(describeFurnace(12_345, 1), '12.3K tokens shoveled in (last 10 min)')
+  assert.equal(describeFurnace(0), 'Heat 0/5: cold')
+  assert.equal(describeFurnace(1), 'Heat 1/5: embers')
+  assert.equal(describeFurnace(5), 'Heat 5/5: full blast')
+  assert.equal(describeFurnace(9), 'Heat 5/5: full blast')
 })
 
 test('the furnace keeps its window across a quick restart', () => {
@@ -214,4 +220,33 @@ test('the furnace keeps its window across a quick restart', () => {
   assert.deepEqual(resumeMeter(stored, 500), emptyMeter(), 'a save from the future is ignored')
   assert.equal(readMeter({ meter: { samples: 'x' }, savedAt: 1 })?.meter.samples.length, 0)
   assert.equal(readMeter('junk'), null)
+})
+
+test('counts lifetime tokens across reads, restarts and retirement', () => {
+  const row = (id: string, totalTokens: number, updatedAt: number) => ({ sessionId: id, totalTokens, updatedAt })
+  const now = 10 * RETIRE_AFTER_MS
+  // First read: everything reachable counts; a cut-off page makes it a floor.
+  let life = observeLifetime(emptyLifetime(), [{ sessions: [row('a', 100, now), row('b', 50, now - 1000)], truncated: true }], now)
+  assert.equal(lifetimeTotal(life), 150)
+  assert.equal(life.floor, true)
+  // Growth counts once, however many pages repeat a session; totals never go down.
+  life = observeLifetime(life, [{ sessions: [row('a', 130, now + 1)], truncated: false }, { sessions: [row('a', 120, now + 1), row('c', 5, now + 2)], truncated: false }], now + 2)
+  assert.equal(lifetimeTotal(life), 185)
+  // Survives a save and reload, and catches up on growth that happened while it was off.
+  life = readLifetime(JSON.parse(JSON.stringify(life)))
+  life = observeLifetime(life, [{ sessions: [row('a', 200, now + 5000)], truncated: false }], now + 5000)
+  assert.equal(lifetimeTotal(life), 255)
+  // A quiet session is retired: still counted, not tracked, and not counted again if listed.
+  const later = now + RETIRE_AFTER_MS + 1000
+  life = observeLifetime(life, [], later)
+  assert.equal(Object.keys(life.sessions).length, 1, 'only a, the newest, is still tracked')
+  assert.equal(lifetimeTotal(life), 255)
+  life = observeLifetime(life, [{ sessions: [row('b', 50, now - 1000)], truncated: false }], later)
+  assert.equal(lifetimeTotal(life), 255)
+  // Never more than MAX_TRACKED entries.
+  const many = Array.from({ length: MAX_TRACKED + 5 }, (_, i) => row(`m${i}`, 1, later - i))
+  life = observeLifetime(life, [{ sessions: many, truncated: false }], later)
+  assert.ok(Object.keys(life.sessions).length <= MAX_TRACKED)
+  assert.equal(lifetimeTotal(life), 255 + MAX_TRACKED + 5)
+  assert.deepEqual(readLifetime('junk'), emptyLifetime())
 })

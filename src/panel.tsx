@@ -60,7 +60,8 @@ function Status({ current }: { current: PresenceState }) {
         {current.enabled && preview ? (
           <KeyValue
             items={[
-              { label: 'Top line', value: preview.details ?? '—' },
+              { label: 'Name', value: preview.name ?? 'Orca' },
+              { label: 'First line', value: preview.details ?? '—' },
               { label: 'Second line', value: preview.state ?? '—' },
               { label: 'Image', value: preview.hover ?? preview.image ?? '—' },
               ...(current.discordUser ? [{ label: 'As', value: current.discordUser }] : [])

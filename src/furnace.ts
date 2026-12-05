@@ -154,8 +154,11 @@ export function formatTokens(n: number): string {
   return String(Math.round(n))
 }
 
-/** The hover text under the furnace. */
-export function describeFurnace(tokens: number, working = 0): string {
-  if (tokens <= 0) return working > 0 ? 'Agents working, tokens incoming' : 'The furnace is cold'
-  return `${formatTokens(tokens)} tokens shoveled in (last ${WINDOW_MS / 60_000} min)`
+/** What each heat level looks like, cold to full blast. */
+export const HEAT_NAMES = ['cold', 'embers', 'glowing', 'burning', 'roaring', 'full blast'] as const
+
+/** The hover text under the furnace: "Heat 3/5: burning". */
+export function describeFurnace(level: number): string {
+  const heat = Math.max(0, Math.min(MAX_LEVEL, Math.round(level)))
+  return `Heat ${heat}/${MAX_LEVEL}: ${HEAT_NAMES[heat]}`
 }

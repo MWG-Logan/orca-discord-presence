@@ -3,22 +3,27 @@
 Shows what you're up to in Orca as your Discord status:
 
 ```
-Playing Orca
-Swimming in orca
+Playing
+Orca - Swimming in orca
 7 running · 27,583 sessions in 24h
+1.2M tokens in 10 min · 2.4B+ lifetime
 00:42 elapsed
 ```
 
-That's the profile card. The member list shows **Playing Orca** under your name.
+That's the profile card. The member list shows **Playing Orca - Swimming in orca** under your
+name.
 
-Discord only lets apps pick the verb from **Playing**, **Listening to**, **Watching** and
-**Competing in** (Streaming needs a stream URL; custom statuses can't be set by apps), so
-"Swimming in orca" can't be the verb. It's the first line under it. Settings to play with:
+The bold name is normally the Discord application's ("Orca"); the plugin replaces it with
+**Name** (`Orca - Swimming in {repo}`), so it changes with what you're in. Discord only lets
+apps pick the verb from **Playing**, **Listening to**, **Watching** and **Competing in**
+(Streaming needs a stream URL; custom statuses can't be set by apps), so "Swimming" can't be
+the verb. Settings to play with:
 
 - **Verb**: `playing`, `listening`, `watching` or `competing`.
-- **Member list shows**: `app` (Playing Orca), `details` (verb + top line) or `state`
-  (verb + second line). With `watching`, `details` and a top line of `{repo}`, your member list
-  reads **Watching orca**.
+- **Name**: with `watching` and a name of `{repo}`, your member list reads **Watching orca**.
+  Empty shows the application's own name.
+- **Member list shows**: `app` (verb + name), `details` (verb + first line) or `state`
+  (verb + second line).
 
 ## Install
 
@@ -73,26 +78,36 @@ sessions per call, so when the newest 200 don't reach back a full day the plugin
 workspace active that day and counts each session once; if a workspace's own 200 still fall
 short, the count shows a `+`.
 
-Neither includes agents on remote hosts: Orca doesn't show plugins their workspaces or sessions.
+**Lifetime** (`{lifetime}`) is every token this computer's agent sessions have used, the sum of
+each session's running total in Agent Session History. Orca lists at most 200 sessions per call,
+so the first count adds up the newest 200 overall plus the newest 200 in each workspace; when
+that can't reach back to your first session, the figure is a floor and shows a `+` for good.
+From then on the plugin keeps each session's total, so growth is counted even across restarts.
+Like the furnace, it counts whatever Orca records per session, which may include cached input.
+
+None of these include agents on remote hosts: Orca doesn't show plugins their workspaces or
+sessions, so each computer counts its own.
 
 ## The furnace
 
 The large image is a furnace your agents shovel tokens into. Its heat follows the tokens added
 across every agent session over the last 10 minutes, read from each session's running total in
-Orca's Agent Session History. Hover it for "1.2M tokens shoveled in (last 10 min)".
+Orca's Agent Session History. Hover it for its heat, like "Heat 3/5: burning"; the second line
+has the token count.
 Cold means no usage the plugin can see: no agent working and no tokens added in the window.
-While any agent is working the furnace shows at least embers ("Agents working, tokens incoming"),
+While any agent is working the furnace shows at least embers ("Heat 1/5: embers"),
 even before the first tokens reach Orca's session history, and while agents work or the furnace
 is still warm it re-reads token totals every 5 seconds. Agents on remote hosts don't count:
 Orca shows plugins neither their status nor their sessions.
 
-| Heat | Picture |
-| --- | --- |
-| 0 | Cold: no agent working, no tokens in the window |
-| 1 | An agent working, or any tokens at all |
-| 2 | From a hundredth of full blast |
-| 3–4 | Log scale between |
-| 5 | Full blast: flames out the chimney, tokens flying |
+| Heat | Hover | When |
+| --- | --- | --- |
+| 0 | cold | No agent working, no tokens in the window |
+| 1 | embers | An agent working, or any tokens at all |
+| 2 | glowing | From a hundredth of full blast |
+| 3 | burning | Log scale between |
+| 4 | roaring | Log scale between |
+| 5 | full blast | Full blast: flames out the chimney, tokens flying |
 
 **Full blast** defaults to automatic: three quarters of your own busiest 10-minute rate, which
 fades by half each week. That keeps the scale right whether a session's total counts cached
@@ -109,7 +124,7 @@ script uses). To skip the upload, point **Large image** at hosted copies, e.g.
 
 ## Templates
 
-**Top line** and **Second line** take these placeholders:
+**Name**, **First line** and **Second line** take these placeholders:
 
 | Placeholder | Becomes |
 | --- | --- |
@@ -120,8 +135,11 @@ script uses). To skip the upload, point **Large image** at hosted copies, e.g.
 | `{working}` | The number of agents working in this workspace |
 | `{running}` | Agents actively working anywhere in Orca: status *working*, not idle or waiting on you |
 | `{sessions24h}` | Sessions running or active in the past 24 hours (Orca's Agent Session History; `+` when the list was cut off) |
+| `{tokens}` | Tokens added in the last 10 minutes, the furnace's window: `1.2M` |
+| `{lifetime}` | Tokens ever, on this computer: `2.4B` (`+` when older sessions were out of reach) |
 
-A line that ends up shorter than two characters is left out, as Discord requires.
+A line that ends up shorter than two characters is left out, as Discord requires. With no
+workspace open the name is **Name with no workspace open** (`Orca - Floating around`).
 
 ## Privacy
 
@@ -172,4 +190,5 @@ orca plugin dev watch .     # load into Orca with hot reload; needs your approva
 | `src/protocol.ts` | Panel ↔ worker requests and events |
 | `src/sessions.ts` | Running and 24h session counts across overlapping history pages |
 | `src/furnace.ts` | Token meter, heat levels, auto full blast |
+| `src/lifetime.ts` | Lifetime token count: per-session totals, floor detection, retiring quiet sessions |
 | `art/furnace.py` | Draws `assets/furnace_0.png` to `furnace_5.png` |

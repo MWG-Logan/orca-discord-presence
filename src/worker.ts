@@ -17,6 +17,7 @@ import { fullBlastFor, furnaceLevel, readMeter, resumeMeter, notePeak, observe, 
 import { forget, learn, parseRemoteWorkspace, readLearned, readServerNames, remoteHost, type LearnedProject } from './remote'
 import { cleanName, hiddenEverywhere, hostLabel, isHidden, parseEntry, setHidden, setHideAll } from './hidden'
 import { countSessions, missedRecent, type SessionPage } from './sessions'
+import { lifetimeTotal, observeLifetime, readLifetime, type Lifetime } from './lifetime'
 import {
   buildActivity,
   NO_SESSIONS,
@@ -32,7 +33,8 @@ export const clock = { now: (): number => Date.now() }
 const ITEM = 'presence'
 const PEAK_KEY = 'furnacePeak'
 const METER_KEY = 'furnaceMeter'
-/** How often the furnace's rolling window is saved, so a restart keeps its heat. */
+const LIFETIME_KEY = 'lifetimeTokens'
+/** How often the furnace's rolling window and the lifetime count are saved. */
 const METER_SAVE_MS = 30_000
 /** How long the project list is reused; it only feeds the panel. */
 const PROJECTS_MAX_AGE_MS = 60_000
@@ -76,6 +78,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   let sessionsAt = 0
   let meter = resumeMeter(null, 0)
   let meterSavedAt = 0
+  let lifetime: Lifetime = readLifetime(null)
+  let lifetimeSaved = ''
   let peak: Peak | null = null
   let peakLoaded = false
   /** The application id the open connection handshook with. */
@@ -230,6 +234,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       try {
         const page = await orca.host.call('agent.listSessions', { limit: SESSION_LIMIT })
         meter = observe(meter, page.sessions, clock.now())
+        lifetime = observeLifetime(lifetime, [page], clock.now())
         await saveMeter()
       } catch (error) {
         orca.log(`furnace: ${(error as Error).message}`)
@@ -240,18 +245,24 @@ export default function activate(orca: OrcaWorkerApi): void {
     return tokensRun
   }
 
-  /** Sessions active in the past 24 h, across every workspace, and the token meter. */
-  /** Saves the rolling window at most every METER_SAVE_MS (or now, with `force`). */
+  /** Saves the rolling window and lifetime count at most every METER_SAVE_MS (or now, with `force`). */
   async function saveMeter(force = false): Promise<void> {
     const now = clock.now()
     if (!force && now - meterSavedAt < METER_SAVE_MS) return
     meterSavedAt = now
     try {
       await orca.storage.set(METER_KEY, { meter, savedAt: now } as unknown as Parameters<typeof orca.storage.set>[1])
+      const json = JSON.stringify(lifetime)
+      if (json !== lifetimeSaved) {
+        await orca.storage.set(LIFETIME_KEY, lifetime as unknown as Parameters<typeof orca.storage.set>[1])
+        lifetimeSaved = json
+      }
     } catch (error) {
       orca.log(`furnace save: ${(error as Error).message}`)
     }
   }
+
+  /** Sessions active in the past 24 h, across every workspace, the token meter and lifetime count. */
 
   async function readSessions(force = false): Promise<void> {
     if (!force && clock.now() - sessionsAt < SESSIONS_MAX_AGE_MS) return
@@ -261,11 +272,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       const global = await orca.host.call('agent.listSessions', { limit: SESSION_LIMIT })
       const pages: SessionPage[] = [global]
       // One page holds the newest 200 only. When the day runs past it, ask each workspace that
-      // was active in the window for its own 200 too; countSessions drops the overlap.
-      if (missedRecent(global, since)) {
+      // was active in the window for its own 200 too; countSessions drops the overlap. The first
+      // lifetime count asks every workspace, to reach as far back as Orca allows.
+      const seeding = lifetime.seenUntil === null && global.truncated
+      if (seeding || missedRecent(global, since)) {
         const { workspaces } = await orca.host.call('workspace.list', { includeStatus: true })
         const active = workspaces.filter(
-          (w) => !w.status || w.status.state === 'working' || (w.status.lastActivityAt ?? since) >= since
+          (w) => seeding || !w.status || w.status.state === 'working' || (w.status.lastActivityAt ?? since) >= since
         )
         for (const w of active) {
           try {
@@ -277,6 +290,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
       sessions = countSessions(pages, since)
       meter = observe(meter, pages.flatMap((page) => page.sessions), clock.now())
+      lifetime = observeLifetime(lifetime, pages, clock.now())
       await saveMeter()
     } catch (error) {
       orca.log(`agent.listSessions: ${(error as Error).message}`)
@@ -345,7 +359,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     const furnace = {
       level: furnaceLevel(rate, fullBlastFor(presenceSettings.furnaceFullBlast, peak, now), workingNow),
       tokens,
-      working: workingNow
+      working: workingNow,
+      lifetime: lifetimeTotal(lifetime),
+      lifetimeFloor: lifetime.floor
     }
     current = buildActivity(presenceSettings, workspace, agents, startedAt, { ...sessions, running: workingNow }, furnace)
     await drawItem()
@@ -385,7 +401,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       tooltip = `Not connected${lastError ? `: ${lastError}` : ''}. Retrying every ${RECONNECT_MS / 1000}s. Click to pause.`
     } else {
       tone = 'success'
-      tooltip = [current?.details, current?.state, 'Click to pause'].filter(Boolean).join('\n')
+      tooltip = [current?.name, current?.details, current?.state, 'Click to pause'].filter(Boolean).join('\n')
     }
     await orca.host.call('statusBar.update', { id: ITEM, text, tone, tooltip, visible: true })
     await announce()
@@ -489,6 +505,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       preview:
         on && current
           ? {
+              name: current.name ?? null,
               details: current.details ?? null,
               state: current.state ?? null,
               image: current.assets?.large_image ?? null,
@@ -657,6 +674,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     await readWorking()
     meter = resumeMeter(readMeter(await orca.storage.get(METER_KEY)), clock.now())
+    lifetime = readLifetime(await orca.storage.get(LIFETIME_KEY))
+    lifetimeSaved = JSON.stringify(lifetime)
     await readSessions(true)
     await ensureConnected()
     await push()
