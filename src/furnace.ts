@@ -23,6 +23,33 @@ export interface Meter {
   since: number | null
 }
 
+/** Reads a stored meter defensively; anything malformed starts empty. */
+export function readMeter(value: unknown): { meter: Meter; savedAt: number } | null {
+  if (!value || typeof value !== 'object') return null
+  const { meter, savedAt } = value as { meter?: Partial<Meter>; savedAt?: unknown }
+  if (!meter || typeof savedAt !== 'number') return null
+  const totals: Record<string, number> = {}
+  if (meter.totals && typeof meter.totals === 'object') {
+    for (const [id, n] of Object.entries(meter.totals)) if (typeof n === 'number' && n >= 0) totals[id] = n
+  }
+  const samples = Array.isArray(meter.samples)
+    ? meter.samples.filter(
+        (s): s is [number, number] => Array.isArray(s) && typeof s[0] === 'number' && typeof s[1] === 'number' && s[1] >= 0
+      )
+    : []
+  const since = typeof meter.since === 'number' ? meter.since : null
+  return { meter: { totals, samples, since }, savedAt }
+}
+
+/**
+ * The meter to start from after a restart: the saved one while its window is still current, so
+ * the furnace keeps its heat; else a fresh one that takes a new baseline.
+ */
+export function resumeMeter(stored: { meter: Meter; savedAt: number } | null, now: number): Meter {
+  if (!stored || now - stored.savedAt > WINDOW_MS || stored.savedAt > now) return emptyMeter()
+  return stored.meter
+}
+
 export function emptyMeter(): Meter {
   return { totals: {}, samples: [], since: null }
 }
@@ -67,6 +94,15 @@ export function heatLevel(tokensPerMinute: number, fullBlast: number): number {
   if (tokensPerMinute >= top) return MAX_LEVEL
   const t = Math.log(tokensPerMinute / low) / Math.log(top / low) // 0..1
   return Math.min(MAX_LEVEL - 1, 2 + Math.floor(t * 3))
+}
+
+/**
+ * Heat for the frame: the token rate's level, but never cold (0) while an agent is working.
+ * Cold means no usage at all; agent status changes at once, while token totals reach Orca's
+ * session history only as transcripts are written.
+ */
+export function furnaceLevel(rate: number, fullBlast: number, working: number): number {
+  return Math.max(heatLevel(rate, fullBlast), working > 0 ? 1 : 0)
 }
 
 /** The busiest rate seen, fading by half each week so an old spike doesn't keep it cold. */
@@ -119,7 +155,7 @@ export function formatTokens(n: number): string {
 }
 
 /** The hover text under the furnace. */
-export function describeFurnace(tokens: number): string {
-  if (tokens <= 0) return 'The furnace is cold'
+export function describeFurnace(tokens: number, working = 0): string {
+  if (tokens <= 0) return working > 0 ? 'Agents working, tokens incoming' : 'The furnace is cold'
   return `${formatTokens(tokens)} tokens shoveled in (last ${WINDOW_MS / 60_000} min)`
 }

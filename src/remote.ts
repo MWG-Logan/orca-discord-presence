@@ -1,4 +1,4 @@
-// Projects on paired Orca servers. Orca's plugin API doesn't list a paired server's projects or
+// Projects on remote hosts. Orca's plugin API doesn't list a remote host's projects or
 // workspaces, only the focused one's id: `<server id>::<path>`. The project is read from that
 // path's worktree layout (`…/workspaces/<project>/<workspace>`) and remembered, so the panel can
 // offer a switch for it. Pure: no I/O.

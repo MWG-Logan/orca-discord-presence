@@ -21,11 +21,11 @@ export function missedRecent(page: SessionPage, since: number): boolean {
 }
 
 /**
- * Running sessions, and sessions running or active since `since`, across pages that may
+ * Sessions running or active since `since`, across pages that may
  * overlap (the global page and per-workspace pages): each session id counts once. `truncated`
  * when any page may have dropped a session from the window.
  */
-export function countSessions(pages: readonly SessionPage[], since: number): SessionStats {
+export function countSessions(pages: readonly SessionPage[], since: number): Omit<SessionStats, 'running'> {
   const seen = new Map<string, SessionRow>()
   for (const page of pages) {
     for (const row of page.sessions) {
@@ -33,11 +33,10 @@ export function countSessions(pages: readonly SessionPage[], since: number): Ses
       if (!known || row.updatedAt > known.updatedAt || (row.running && !known.running)) seen.set(row.sessionId, row)
     }
   }
-  let running = 0
   let last24h = 0
   for (const row of seen.values()) {
-    if (row.running) running++
+    // A session with its terminal still open counts as part of the day even if it's quiet.
     if (row.running || row.updatedAt >= since) last24h++
   }
-  return { running, last24h, truncated: pages.some((page) => missedRecent(page, since)) }
+  return { last24h, truncated: pages.some((page) => missedRecent(page, since)) }
 }

@@ -69,13 +69,28 @@ test('connects and swims in the focused repo', async () => {
     results: {
       'workspace.readContext': ctx,
       'workspace.list': {
-        workspaces: [{ id: 'w1', kind: 'worktree', name: 'fix-stuff', project: 'orca', path: 'C:/x', branch: 'main', hostId: 'local' }],
+        workspaces: [
+          { id: 'w1', kind: 'worktree', name: 'fix-stuff', project: 'orca', path: 'C:/x', branch: 'main', hostId: 'local', status: { state: 'working', unread: false, terminalCount: 2, lastActivityAt: Date.now() } },
+          { id: 'w2', kind: 'worktree', name: 'idle', project: 'orca', path: 'C:/y', branch: 'idle', hostId: 'local', status: { state: 'active', unread: false, terminalCount: 1, lastActivityAt: Date.now() } }
+        ],
         truncated: false
       },
-      'agents.list': { agents: [{ terminalId: 't', title: null, agent: 'claude', state: 'working', stateStartedAt: 0 }] },
+      // w1: one agent working, one waiting on a person. w2 isn't working, so it's never asked.
+      'agents.list': (params: { workspaceId?: string }) => ({
+        agents:
+          params?.workspaceId === 'w2'
+            ? [{ terminalId: 'x', title: null, agent: 'claude', state: 'working', stateStartedAt: 0 }]
+            : [
+                { terminalId: 't', title: null, agent: 'claude', state: 'working', stateStartedAt: 0 },
+                { terminalId: 'u', title: null, agent: 'codex', state: 'waiting', stateStartedAt: 0 }
+              ]
+      }),
       'agent.listSessions': {
         sessions: [
+          // Three sessions have a terminal open; only one agent is actually working.
           session('a', true, Date.now() - 3 * DAY),
+          session('d', true, Date.now() - 5000),
+          session('e', true, Date.now() - 6000),
           session('b', false, Date.now() - 1000),
           session('c', false, Date.now() - 2 * DAY)
         ],
@@ -90,7 +105,9 @@ test('connects and swims in the focused repo', async () => {
   const set = sent.find((f) => f.data?.cmd === 'SET_ACTIVITY')
   assert.equal(set?.data.args.pid, 42)
   assert.equal(set?.data.args.activity.details, 'Swimming in orca')
-  assert.equal(set?.data.args.activity.state, '1 running · 2 sessions in 24h')
+  assert.equal(set?.data.args.activity.state, '1 running · 4 sessions in 24h')
+  const asked = (host.callsOf('agents.list') as { workspaceId?: string }[]).map((p) => p.workspaceId)
+  assert.ok(!asked.includes('w2'), 'a workspace Orca does not flag as working is not asked')
   const item = host.callsOf('statusBar.update').at(-1) as { tone: string }
   assert.equal(item.tone, 'success')
   assert.deepEqual(worker.refusals, [])
@@ -115,13 +132,19 @@ test('asks each active workspace when the newest 200 sessions do not cover the d
         ],
         truncated: false
       },
+      'agents.list': {
+        agents: [
+          { terminalId: 't1', title: null, agent: 'claude', state: 'working', stateStartedAt: 0 },
+          { terminalId: 't2', title: null, agent: 'claude', state: 'working', stateStartedAt: 0 }
+        ]
+      },
       // The global page is full and its oldest row is an hour old; w1 has 50 more of its own.
       'agent.listSessions': (params: { workspaceId?: string }) =>
         params?.workspaceId === 'w1' ? page('w', 50, false) : page('g', 200, true)
     }
   })
   const worker = await mountWorker(main, { host })
-  await flush()
+  await until(() => /250\+/.test((host.callsOf('statusBar.update').at(-1) as { tooltip?: string } | undefined)?.tooltip ?? ''))
   const asked = host.callsOf('agent.listSessions') as { workspaceId?: string }[]
   assert.deepEqual(asked.map((p) => p.workspaceId ?? 'all'), ['all', 'w1'])
   const item = host.callsOf('statusBar.update').at(-1) as { tooltip: string }
@@ -138,5 +161,60 @@ test('asks for setup when the application id is cleared', async () => {
   const item = host.callsOf('statusBar.update').at(-1) as { text: string; tone: string }
   assert.equal(item.text, 'Discord: set up')
   assert.equal(item.tone, 'warning')
+  await worker.deactivate()
+})
+
+test('the furnace re-reads token totals every few seconds while agents work', async () => {
+  const sent = fakeDiscord()
+  let total = 1_000_000
+  const host = mockHost({
+    settings: { clientId: '1234567890' },
+    results: {
+      'workspace.readContext': null,
+      'workspace.list': {
+        workspaces: [
+          { id: 'w1', kind: 'worktree', name: 'a', project: 'orca', path: 'C:/a', branch: 'main', hostId: 'local', status: { state: 'working', unread: false, terminalCount: 1, lastActivityAt: Date.now() } }
+        ],
+        truncated: false
+      },
+      'agents.list': { agents: [{ terminalId: 't', title: null, agent: 'claude', state: 'working', stateStartedAt: 0 }] },
+      // Each read finds 50K more tokens in the working session.
+      'agent.listSessions': () => {
+        total += 50_000
+        return { sessions: [{ ...session('s', true, Date.now()), totalTokens: total }], truncated: false }
+      }
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  const hover = () =>
+    sent.filter((f) => f.data?.cmd === 'SET_ACTIVITY').at(-1)?.data.args.activity.assets?.large_text as string | undefined
+  await until(() => hover() !== undefined)
+  assert.equal(hover(), 'Agents working, tokens incoming', 'not cold while an agent works, even on the baseline read')
+  // No agent event and well before the 15 s tick: only the 5 s furnace poll can warm it.
+  await new Promise((resolve) => setTimeout(resolve, 5_600))
+  assert.match(hover() ?? '', /^\d+K tokens shoveled in \(last 10 min\)$/)
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('a restart keeps the furnace warm instead of starting cold', async () => {
+  const sent = fakeDiscord()
+  const now = Date.now()
+  const host = mockHost({
+    settings: { clientId: '1234567890' },
+    // What the previous run saved a moment ago: 120K tokens in its window.
+    storage: { furnaceMeter: { meter: { totals: { s: 5_000_000 }, samples: [[now - 30_000, 120_000]], since: now - 600_000 }, savedAt: now - 5_000 } },
+    results: {
+      'workspace.readContext': null,
+      'workspace.list': { workspaces: [], truncated: false },
+      'agent.listSessions': { sessions: [{ ...session('s', false, now), totalTokens: 5_000_000 }], truncated: false }
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  await until(() => sent.some((f) => f.data?.cmd === 'SET_ACTIVITY'))
+  const activity = sent.filter((f) => f.data?.cmd === 'SET_ACTIVITY').at(-1)?.data.args.activity
+  assert.equal(activity.assets.large_text, '120K tokens shoveled in (last 10 min)')
+  assert.notEqual(activity.assets.large_image, 'furnace_0')
+  assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })

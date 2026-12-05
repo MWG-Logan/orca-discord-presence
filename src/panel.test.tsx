@@ -80,7 +80,7 @@ test('the worker hides per host and splits an every-host entry', async () => {
   assert.deepEqual(
     state.projects.map((p) => [p.name, p.hostLabel, p.hidden, p.missing]),
     [
-      ['ClientCo', 'studio (Orca server)', false, false],
+      ['ClientCo', 'studio (remote host)', false, false],
       ['OldClient', 'gone (SSH)', true, true],
       ['orca', 'This computer', true, false],
       ['orca', 'devbox (SSH)', true, false]
@@ -89,7 +89,7 @@ test('the worker hides per host and splits an every-host entry', async () => {
   // Showing orca on this computer keeps it hidden on devbox.
   await worker.request('presence.setHidden', { name: 'orca', host: 'local', hidden: false })
   assert.equal(host.data().settings.hiddenRepos, 'OldClient@ssh:gone, orca@ssh:devbox')
-  // Hiding a project on an Orca server.
+  // Hiding a project on a remote host.
   state = (await worker.request('presence.setHidden', { name: 'ClientCo', host: 'runtime:studio', hidden: true })) as PresenceState
   assert.equal(host.data().settings.hiddenRepos, 'OldClient@ssh:gone, orca@ssh:devbox, ClientCo@runtime:studio')
   assert.equal(state.projects.find((p) => p.name === 'ClientCo')?.hidden, true)
@@ -104,7 +104,7 @@ test('the worker hides per host and splits an every-host entry', async () => {
   await worker.deactivate()
 })
 
-test('learns a Work PC project from its workspace and names the server', async () => {
+test('learns a remote host project from its workspace and names the host', async () => {
   transport.connect = () => {
     throw new Error('ENOENT')
   }
@@ -132,11 +132,11 @@ test('learns a Work PC project from its workspace and names the server', async (
   const learned = state.projects.find((p) => p.learned)
   assert.equal(learned?.name, 'acme-api')
   assert.equal(learned?.host, `runtime:${serverId}`)
-  assert.equal(learned?.hostLabel, 'Orca server 0a1b2c3d')
+  assert.equal(learned?.hostLabel, 'Remote host 0a1b2c3d')
   assert.equal(learned?.current, true)
   assert.equal(state.preview?.details, 'Swimming in acme-api')
   state = (await worker.request('presence.nameServer', { host: `runtime:${serverId}`, name: 'Work PC' })) as PresenceState
-  assert.equal(state.projects.find((p) => p.learned)?.hostLabel, 'Work PC (Orca server)')
+  assert.equal(state.projects.find((p) => p.learned)?.hostLabel, 'Work PC (remote host)')
   await worker.request('presence.setHidden', { name: 'acme-api', host: `runtime:${serverId}`, hidden: true })
   assert.equal(host.data().settings.hiddenRepos, `acme-api@runtime:${serverId}`)
   state = (await worker.request('presence.get')) as PresenceState

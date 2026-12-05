@@ -1,7 +1,7 @@
 // Pure logic: templates, privacy, Discord frames.
 import { assert, test } from 'orca/testing'
 import { decodeFrames, encodeFrame, OP_FRAME } from './discordIpc'
-import { AUTO_FLOOR, emptyMeter, formatTokens, fullBlastFor, notePeak, heatLevel, observe, recentTokens, WINDOW_MS } from './furnace'
+import { AUTO_FLOOR, describeFurnace, emptyMeter, readMeter, resumeMeter, formatTokens, fullBlastFor, furnaceLevel, notePeak, heatLevel, observe, recentTokens, WINDOW_MS } from './furnace'
 import { countSessions } from './sessions'
 import { learn, parseRemoteWorkspace } from './remote'
 import { hostLabel, isHidden, parseEntry, setHidden } from './hidden'
@@ -108,7 +108,7 @@ test('counts sessions once across overlapping pages', () => {
     since
   )
   // a, b, c, d inside the day; e is running though stale; f is out.
-  assert.deepEqual(stats, { running: 2, last24h: 5, truncated: true })
+  assert.deepEqual(stats, { last24h: 5, truncated: true })
   assert.equal(countSessions([{ sessions: [row('a', 10)], truncated: true }], since).truncated, false, 'cut off before the day')
 })
 
@@ -175,7 +175,7 @@ test('a workspace whose project is unknown never leaks its name', () => {
   assert.equal(activity.state, 'the deep on')
 })
 
-test('reads a paired server workspace id', () => {
+test('reads a remote host workspace id', () => {
   const id = '0A1B2C3D-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
   assert.deepEqual(parseRemoteWorkspace(`${id}::C:/Users/x/orca/workspaces/acme-api/1234567-thing`), {
     serverId: id.toLowerCase(),
@@ -195,4 +195,23 @@ test('rejects frames with a nonsense length instead of looping or buffering fore
     new DataView(bad.buffer).setInt32(4, length, true)
     assert.throws(() => decodeFrames(bad), /Bad frame length/)
   }
+})
+
+test('the furnace is only cold when nothing is happening', () => {
+  assert.equal(furnaceLevel(0, 500_000, 0), 0)
+  assert.equal(furnaceLevel(0, 500_000, 2), 1, 'an agent working shows embers before tokens land')
+  assert.equal(furnaceLevel(500_000, 500_000, 1), 5)
+  assert.equal(describeFurnace(0, 0), 'The furnace is cold')
+  assert.equal(describeFurnace(0, 1), 'Agents working, tokens incoming')
+  assert.equal(describeFurnace(12_345, 1), '12.3K tokens shoveled in (last 10 min)')
+})
+
+test('the furnace keeps its window across a quick restart', () => {
+  const meter = { totals: { s: 100 }, samples: [[1000, 50]] as [number, number][], since: 0 }
+  const stored = readMeter(JSON.parse(JSON.stringify({ meter, savedAt: 1000 })))
+  assert.deepEqual(resumeMeter(stored, 1000 + 60_000), meter, 'a minute later: picks up where it left off')
+  assert.deepEqual(resumeMeter(stored, 1000 + WINDOW_MS + 1), emptyMeter(), 'past the window: a fresh baseline')
+  assert.deepEqual(resumeMeter(stored, 500), emptyMeter(), 'a save from the future is ignored')
+  assert.equal(readMeter({ meter: { samples: 'x' }, savedAt: 1 })?.meter.samples.length, 0)
+  assert.equal(readMeter('junk'), null)
 })

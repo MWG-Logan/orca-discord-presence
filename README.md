@@ -20,35 +20,76 @@ Discord only lets apps pick the verb from **Playing**, **Listening to**, **Watch
   (verb + second line). With `watching`, `details` and a top line of `{repo}`, your member list
   reads **Watching orca**.
 
+## Install
+
+**In Orca:** open **Settings → Plugins**, choose **Add plugin → From a Git URL…**, paste
+`https://github.com/MWG-Logan/orca-discord-presence` into **Repository URL** and click
+**Install**. Orca shows what the plugin can access; click **Enable plugin** to turn it on.
+
+**From a terminal:**
+
+```sh
+orca plugin install MWG-Logan/orca-discord-presence
+```
+
+It stops to show what the plugin can access and prints the command to approve it; run that.
+
+Either way Orca installs the newest release tag. Keep the Discord desktop app running; the
+plugin connects to it on this computer and retries every 15 seconds while it isn't open.
+
+## Update
+
+When a new release is out, its row under **Settings → Plugins** says *update available*: click
+**Update** on it, or **Update all…**. From a terminal:
+
+```sh
+orca plugin update mwg-logan.discord-presence
+```
+
+A release that asks for no new access updates without asking again. One that does shows
+**Approve & update** with exactly what changed.
+
 ## Setup
 
 None. The plugin ships with the shared **Orca** Discord application (`1578204994635567245`),
-which holds the furnace art. Install it, approve its access, and keep the Discord desktop app
-running.
+which holds the furnace art.
 
 To use your own name or art instead: make an application at
 <https://discord.com/developers/applications> (only its Application ID is needed: no secret, bot
 or OAuth), upload `assets/furnace_0.png` to `furnace_5.png` under **Rich Presence → Art Assets**,
 and paste the ID into **Settings → Plugins → Discord Rich Presence → Discord application ID**.
 
-Session counts come from Orca's Agent Session History (subagents left out), re-read on agent
-activity at most once a minute. Orca lists 200 sessions per call, so when the newest 200 don't
-reach back a full day the plugin also asks each workspace active that day and counts each
-session once; if a workspace's own 200 still fall short, the count shows a `+`.
-
 The status bar shows **Discord** in green once connected. Click it to pause or resume.
-The Discord desktop app has to be running; the plugin retries every 15 seconds while it isn't.
+
+## What the numbers mean
+
+**Running** (`{running}`) is agents whose status is *working* right now, across every workspace
+Orca lists, re-checked on every agent status change and every 15 seconds. An agent idling at its
+prompt or waiting on you doesn't count.
+
+**Sessions in 24h** (`{sessions24h}`) is sessions running or active in the past day, from Orca's
+Agent Session History (subagents left out), re-read at most every 30 seconds. Orca lists 200
+sessions per call, so when the newest 200 don't reach back a full day the plugin also asks each
+workspace active that day and counts each session once; if a workspace's own 200 still fall
+short, the count shows a `+`.
+
+Neither includes agents on remote hosts: Orca doesn't show plugins their workspaces or sessions.
 
 ## The furnace
 
 The large image is a furnace your agents shovel tokens into. Its heat follows the tokens added
 across every agent session over the last 10 minutes, read from each session's running total in
 Orca's Agent Session History. Hover it for "1.2M tokens shoveled in (last 10 min)".
+Cold means no usage the plugin can see: no agent working and no tokens added in the window.
+While any agent is working the furnace shows at least embers ("Agents working, tokens incoming"),
+even before the first tokens reach Orca's session history, and while agents work or the furnace
+is still warm it re-reads token totals every 5 seconds. Agents on remote hosts don't count:
+Orca shows plugins neither their status nor their sessions.
 
 | Heat | Picture |
 | --- | --- |
-| 0 | Cold: embers and a wisp of smoke |
-| 1 | Anything at all |
+| 0 | Cold: no agent working, no tokens in the window |
+| 1 | An agent working, or any tokens at all |
 | 2 | From a hundredth of full blast |
 | 3–4 | Log scale between |
 | 5 | Full blast: flames out the chimney, tokens flying |
@@ -56,8 +97,11 @@ Orca's Agent Session History. Hover it for "1.2M tokens shoveled in (last 10 min
 **Full blast** defaults to automatic: three quarters of your own busiest 10-minute rate, which
 fades by half each week. That keeps the scale right whether a session's total counts cached
 input (millions a minute) or not (tens of thousands). Set a fixed number of tokens per minute
-instead in settings. The first read after Orca starts is only a baseline, so restarting doesn't
-dump every session's lifetime total into the furnace.
+instead in settings.
+
+The rolling window is saved every 30 seconds, so a restart of Orca or the plugin keeps the
+furnace's heat. After a longer break (past the 10-minute window) the first read is only a
+baseline, so restarting never dumps every session's lifetime total into the furnace.
 
 `art/furnace.py` draws the frames (`python -I art/furnace.py`; needs Pillow, which only the art
 script uses). To skip the upload, point **Large image** at hosted copies, e.g.
@@ -74,7 +118,7 @@ script uses). To skip the upload, point **Large image** at hosted copies, e.g.
 | `{branch}` | Its branch |
 | `{agents}` | `2 agents working`, `1 agent waiting`, `Agents idle`, or nothing |
 | `{working}` | The number of agents working in this workspace |
-| `{running}` | Agent sessions running anywhere in Orca |
+| `{running}` | Agents actively working anywhere in Orca: status *working*, not idle or waiting on you |
 | `{sessions24h}` | Sessions running or active in the past 24 hours (Orca's Agent Session History; `+` when the list was cut off) |
 
 A line that ends up shorter than two characters is left out, as Discord requires.
@@ -85,7 +129,7 @@ Discord friends and server members see your presence. Workspace names and branch
 client or ticket names, so the defaults only show `{repo}`.
 
 Open the **Discord** panel in Orca's right sidebar to choose which projects may appear. It lists
-every project on every host Orca reaches (this computer, SSH hosts and paired Orca servers), one
+every project on every host Orca reaches (this computer, SSH hosts and remote hosts), one
 switch per project per host, plus **Hide every project**. A hidden project reads as "Swimming in
 the deep" with no branch or workspace name. The panel also pauses the presence and shows exactly
 what Discord is showing now.
@@ -102,12 +146,12 @@ The panel edits the **Hidden repos** setting, which you can also type by hand:
 Turning one host's copy back on in the panel splits an every-host entry, so its other hosts stay
 hidden.
 
-**Paired Orca servers** (another machine you work on through Orca) are a special case: Orca's
+**Remote hosts** (another machine running Orca that you work on from this one) are a special case: Orca's
 plugin API lists none of their projects or workspaces. The plugin learns a server's project when
 you focus one of its workspaces, reading the project name from the workspace path
 (`…/workspaces/<project>/<workspace>`), and adds a switch for it. Until then, and for any
 workspace whose project can't be worked out, Discord shows "the deep" and no branch or workspace
-name. Name each server under **Orca servers** in the panel; **Forget** drops a remembered project.
+name. Name each one under **Remote hosts** in the panel; **Forget** drops a remembered project.
 
 ## Develop
 
@@ -123,7 +167,7 @@ orca plugin dev watch .     # load into Orca with hot reload; needs your approva
 | `src/discordIpc.ts` | Discord's local IPC protocol: pipe discovery, framing, handshake, `SET_ACTIVITY` |
 | `src/presence.ts` | Settings → Discord activity (templates, text limits) |
 | `src/hidden.ts` | The hidden-projects list: per-host and every-host entries |
-| `src/remote.ts` | Paired Orca server workspaces: project from the path, remembered projects |
+| `src/remote.ts` | Remote host workspaces: project from the path, remembered projects |
 | `src/panel.tsx` | The Discord sidebar panel: pause, preview, project switches |
 | `src/protocol.ts` | Panel ↔ worker requests and events |
 | `src/sessions.ts` | Running and 24h session counts across overlapping history pages |

@@ -80,7 +80,7 @@ function Projects({ current }: { current: PresenceState }) {
   return (
     <Card
       title="Projects on Discord"
-      description="Each project on each host, SSH and Orca servers included. Hidden ones show as “the deep”, with no branch or workspace name."
+      description="Each project on each host, SSH and remote hosts included. Hidden ones show as “the deep”, with no branch or workspace name."
     >
       <Stack gap="sm">
         <Switch
@@ -139,8 +139,8 @@ function Servers({ current }: { current: PresenceState }) {
   const drafts = read(serverDrafts)
   return (
     <Card
-      title="Orca servers"
-      description="Orca doesn't tell plugins what's on a paired server, so its projects show up here as you visit them. Name each server to tell them apart."
+      title="Remote hosts"
+      description="Orca doesn't tell plugins what's on a remote host, so its projects show up here as you visit them. Name each host to tell them apart."
     >
       <Stack gap="sm">
         {current.servers.map((server) => (

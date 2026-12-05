@@ -88,8 +88,8 @@ export function setHideAll(list: readonly string[], hidden: boolean): string[] {
 }
 
 /**
- * How a host reads in the panel: `This computer`, `devbox (SSH)`, `Work PC (Orca server)`.
- * `serverNames` maps an Orca server's id to the name given it in the panel.
+ * How a host reads in the panel: `This computer`, `devbox (SSH)`, `Work PC (remote host)`.
+ * `serverNames` maps a remote host's id to the name given it in the panel.
  */
 export function hostLabel(host: string | null, serverNames: Record<string, string> = {}): string {
   if (!host || same(host, 'local')) return 'This computer'
@@ -98,8 +98,8 @@ export function hostLabel(host: string | null, serverNames: Record<string, strin
   if (same(kind, 'ssh')) return `${name} (SSH)`
   if (same(kind, 'runtime')) {
     const given = serverNames[name.toLowerCase()]
-    if (given) return `${given} (Orca server)`
-    return /^[0-9a-f-]{36}$/i.test(name) ? `Orca server ${name.slice(0, 8)}` : `${name} (Orca server)`
+    if (given) return `${given} (remote host)`
+    return /^[0-9a-f-]{36}$/i.test(name) ? `Remote host ${name.slice(0, 8)}` : `${name} (remote host)`
   }
   return host
 }

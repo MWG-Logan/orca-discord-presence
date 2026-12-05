@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "discord-presence",
   "name": "Discord Rich Presence",
-  "version": "0.1.0",
-  "description": "Shows what you're doing in Orca as your Discord status: \"Swimming in {repo}\", running agent sessions, sessions in the past 24 hours, and how long you've been at it.",
+  "version": "0.2.0",
+  "description": "Shows what you're doing in Orca as your Discord status: \"Swimming in {repo}\", agents working right now, sessions in the past 24 hours, and a furnace fed by your tokens.",
   "engines": {
     "orca": ">=1.4.259"
   },
@@ -70,7 +70,7 @@
       {
         "key": "stateTemplate",
         "title": "Second line",
-        "description": "Same placeholders. {running} is agent sessions running anywhere in Orca, {sessions24h} those active in the past 24 hours, {agents} reads like \"2 agents working\" in this workspace. Leave empty for no second line.",
+        "description": "Same placeholders. {running} is agents actively working anywhere in Orca (not idle or waiting on you), {sessions24h} those active in the past 24 hours, {agents} reads like \"2 agents working\" in this workspace. Leave empty for no second line.",
         "type": "string",
         "default": "{running} running · {sessions24h} sessions in 24h",
         "maxLength": 128

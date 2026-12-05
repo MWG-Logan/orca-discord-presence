@@ -1,14 +1,19 @@
 // The plugin's worker. Orca keeps it running while the plugin is enabled (it owns a status bar
 // item), so it can hold the Discord connection open and keep the presence current.
 //
-// - What you're in: the focused workspace (`workspace.changed`), its repo from `workspace.list`.
-// - Agents: `agents.list` for that workspace, re-read on every `agent.status.changed`.
+// - What you're in: the focused workspace (`workspace.changed`), its repo from `workspace.list`,
+//   or for a remote host's workspace, from its path (src/remote.ts).
+// - Running: agents working now across every workspace (`workspace.list` + `agents.list`),
+//   re-read on every `agent.status.changed` and every 15 s.
+// - 24 h count and furnace: Orca's Agent Session History (src/sessions.ts, src/furnace.ts);
+//   token totals every 5 s while agents work, the rest every 30 s.
+// - Panel: the Discord sidebar panel (src/panel.tsx) asks for state and edits the hidden list.
 // - Discord: the local IPC socket (src/discordIpc.ts); reconnects while Discord is closed.
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { PresenceProject, PresenceState } from 'orca'
 import './protocol'
 import { DiscordIpc, type Activity } from './discordIpc'
-import { emptyMeter, fullBlastFor, heatLevel, notePeak, observe, readPeak, recentTokens, WINDOW_MS, type Peak } from './furnace'
+import { fullBlastFor, furnaceLevel, readMeter, resumeMeter, notePeak, observe, readPeak, recentTokens, WINDOW_MS, type Peak } from './furnace'
 import { forget, learn, parseRemoteWorkspace, readLearned, readServerNames, remoteHost, type LearnedProject } from './remote'
 import { cleanName, hiddenEverywhere, hostLabel, isHidden, parseEntry, setHidden, setHideAll } from './hidden'
 import { countSessions, missedRecent, type SessionPage } from './sessions'
@@ -26,11 +31,18 @@ export const clock = { now: (): number => Date.now() }
 
 const ITEM = 'presence'
 const PEAK_KEY = 'furnacePeak'
+const METER_KEY = 'furnaceMeter'
+/** How often the furnace's rolling window is saved, so a restart keeps its heat. */
+const METER_SAVE_MS = 30_000
+/** How long the project list is reused; it only feeds the panel. */
+const PROJECTS_MAX_AGE_MS = 60_000
 const LEARNED_KEY = 'learnedProjects'
 const SERVER_NAMES_KEY = 'serverNames'
 /** Discord allows about 5 activity updates per 20 s; stay under it. */
 const MIN_SEND_GAP_MS = 4_000
 const RECONNECT_MS = 15_000
+/** How often the furnace re-reads token totals while agents work or it's still warm. */
+const FURNACE_MS = 5_000
 /** Session counts are re-read at most this often (agent events can come in bursts). */
 const SESSIONS_MAX_AGE_MS = 30_000
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -59,9 +71,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   let connecting = false
   let lastError: string | null = null
   let current: Activity | null = null
-  let sessions: SessionStats = NO_SESSIONS
+  /** 24 h count; {running} comes from workingNow. */
+  let sessions: Omit<SessionStats, 'running'> = NO_SESSIONS
   let sessionsAt = 0
-  let meter = emptyMeter()
+  let meter = resumeMeter(null, 0)
+  let meterSavedAt = 0
   let peak: Peak | null = null
   let peakLoaded = false
   /** The application id the open connection handshook with. */
@@ -113,7 +127,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       orca.log(`workspace.list: ${(error as Error).message}`)
       known = false
     }
-    // A paired Orca server's workspace: Orca lists none of them, so read the project from the
+    // A remote host's workspace: Orca lists none of them, so read the project from the
     // workspace path and remember it for the panel.
     if (!known) {
       const remote = parseRemoteWorkspace(ctx.workspaceId)
@@ -152,7 +166,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   async function readAgents(): Promise<AgentInfo> {
     if (!context?.workspaceId) return { working: 0, waiting: 0, total: 0 }
-    // Orca can't look up a paired server's workspace here (selector_not_found); don't ask.
+    // Orca can't look up a remote host's workspace here (selector_not_found); don't ask.
     if (parseRemoteWorkspace(context.workspaceId)) return { working: 0, waiting: 0, total: 0 }
     try {
       const { agents: list } = await orca.host.call('agents.list', { workspaceId: context.workspaceId })
@@ -166,7 +180,79 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
-  /** Running sessions and sessions active in the past 24 h, across every workspace. */
+  /**
+   * Agents working right now (status `working`, not just a terminal left open), across every
+   * workspace Orca lists. Only workspaces Orca flags as working are asked for their agents.
+   * Runs one at a time; a request while one is in flight re-runs once it lands.
+   */
+  let workingNow = 0
+  let workingRun: Promise<void> | null = null
+  let workingAgain = false
+  async function readWorking(): Promise<void> {
+    if (workingRun) {
+      workingAgain = true
+      return workingRun
+    }
+    workingRun = (async () => {
+      do {
+        workingAgain = false
+        try {
+          const { workspaces, statusTruncated } = await orca.host.call('workspace.list', { includeStatus: true })
+          const busy = workspaces.filter((w) => w.status?.state === 'working' || (!w.status && statusTruncated))
+          let count = 0
+          for (const w of busy) {
+            try {
+              const { agents: list } = await orca.host.call('agents.list', { workspaceId: w.id })
+              count += list.filter((a) => a.state === 'working').length
+            } catch {
+              // Gone since the list was read.
+            }
+          }
+          workingNow = count
+        } catch (error) {
+          orca.log(`working agents: ${(error as Error).message}`)
+        }
+      } while (workingAgain)
+    })().finally(() => {
+      workingRun = null
+    })
+    return workingRun
+  }
+
+  /**
+   * The furnace's fast path: only the newest sessions' token totals (where the work is), no
+   * per-workspace fan-out and no counts. readSessions does the full read every 30 s.
+   */
+  let tokensRun: Promise<void> | null = null
+  async function readTokens(): Promise<void> {
+    if (tokensRun) return tokensRun
+    tokensRun = (async () => {
+      try {
+        const page = await orca.host.call('agent.listSessions', { limit: SESSION_LIMIT })
+        meter = observe(meter, page.sessions, clock.now())
+        await saveMeter()
+      } catch (error) {
+        orca.log(`furnace: ${(error as Error).message}`)
+      }
+    })().finally(() => {
+      tokensRun = null
+    })
+    return tokensRun
+  }
+
+  /** Sessions active in the past 24 h, across every workspace, and the token meter. */
+  /** Saves the rolling window at most every METER_SAVE_MS (or now, with `force`). */
+  async function saveMeter(force = false): Promise<void> {
+    const now = clock.now()
+    if (!force && now - meterSavedAt < METER_SAVE_MS) return
+    meterSavedAt = now
+    try {
+      await orca.storage.set(METER_KEY, { meter, savedAt: now } as unknown as Parameters<typeof orca.storage.set>[1])
+    } catch (error) {
+      orca.log(`furnace save: ${(error as Error).message}`)
+    }
+  }
+
   async function readSessions(force = false): Promise<void> {
     if (!force && clock.now() - sessionsAt < SESSIONS_MAX_AGE_MS) return
     sessionsAt = clock.now()
@@ -191,6 +277,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
       sessions = countSessions(pages, since)
       meter = observe(meter, pages.flatMap((page) => page.sessions), clock.now())
+      await saveMeter()
     } catch (error) {
       orca.log(`agent.listSessions: ${(error as Error).message}`)
     }
@@ -255,8 +342,12 @@ export default function activate(orca: OrcaWorkerApi): void {
         await orca.storage.set(PEAK_KEY, next as unknown as Parameters<typeof orca.storage.set>[1])
       }
     }
-    const furnace = { level: heatLevel(rate, fullBlastFor(presenceSettings.furnaceFullBlast, peak, now)), tokens }
-    current = buildActivity(presenceSettings, workspace, agents, startedAt, sessions, furnace)
+    const furnace = {
+      level: furnaceLevel(rate, fullBlastFor(presenceSettings.furnaceFullBlast, peak, now), workingNow),
+      tokens,
+      working: workingNow
+    }
+    current = buildActivity(presenceSettings, workspace, agents, startedAt, { ...sessions, running: workingNow }, furnace)
     await drawItem()
     if (!ipc.connected) return
     const json = JSON.stringify(current)
@@ -289,7 +380,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       text = 'Discord: set up'
       tone = 'warning'
       tooltip =
-        'Needs a Discord application ID: Settings → Plugins → Discord Rich Presence. See the README for how to make one.'
+        'No Discord application ID. Reset Settings → Plugins → Discord Rich Presence → Discord application ID to use the shared Orca app, or paste your own.'
     } else if (!ipc.connected) {
       tooltip = `Not connected${lastError ? `: ${lastError}` : ''}. Retrying every ${RECONNECT_MS / 1000}s. Click to pause.`
     } else {
@@ -305,9 +396,17 @@ export default function activate(orca: OrcaWorkerApi): void {
   let lastAnnounced = ''
 
   /** Orca's projects on every host, one per name and host. */
+  let projectsCache: { at: number; projects: { name: string; hostId: string | null }[] } | null = null
+  async function orcaProjects(): Promise<{ name: string; hostId: string | null }[]> {
+    if (projectsCache && clock.now() - projectsCache.at < PROJECTS_MAX_AGE_MS) return projectsCache.projects
+    const { projects } = await orca.host.call('project.list')
+    projectsCache = { at: clock.now(), projects }
+    return projects
+  }
+
   async function listProjects(): Promise<{ name: string; host: string; learned?: boolean }[]> {
     try {
-      const { projects } = await orca.host.call('project.list')
+      const projects = await orcaProjects()
       const seen = new Set<string>()
       const out: { name: string; host: string; learned?: boolean }[] = []
       for (const p of projects) {
@@ -478,6 +577,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.events.on('agent.status.changed', async (payload) => {
+    await readWorking()
     await readSessions()
     if (payload.workspaceId && payload.workspaceId === context?.workspaceId) agents = await readAgents()
     await push()
@@ -517,14 +617,27 @@ export default function activate(orca: OrcaWorkerApi): void {
   const timer = setInterval(
     safely('tick', async () => {
       await ensureConnected()
+      await readWorking()
       await readSessions()
       await push()
     }),
     RECONNECT_MS
   )
   ;(timer as unknown as { unref?: () => void }).unref?.()
+  // Busy or still warm: keep the furnace current. Idle and cold: the 15 s tick is enough.
+  const furnaceTimer = setInterval(
+    safely('furnace', async () => {
+      if (!ipc.connected) return
+      if (workingNow === 0 && recentTokens(meter, clock.now()) === 0) return
+      await readTokens()
+      await push()
+    }),
+    FURNACE_MS
+  )
+  ;(furnaceTimer as unknown as { unref?: () => void }).unref?.()
   stop = () => {
     clearInterval(timer)
+    clearInterval(furnaceTimer)
     if (pending) clearTimeout(pending)
     pending = null
     try {
@@ -533,6 +646,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       // Going away anyway.
     }
     ipc.close()
+    void saveMeter(true)
   }
   void (async () => {
     const ctx = (await orca.host.call('workspace.readContext')) as Context
@@ -541,6 +655,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       workspace = await resolveWorkspace(context)
       agents = await readAgents()
     }
+    await readWorking()
+    meter = resumeMeter(readMeter(await orca.storage.get(METER_KEY)), clock.now())
     await readSessions(true)
     await ensureConnected()
     await push()

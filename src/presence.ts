@@ -23,6 +23,8 @@ export interface PresenceSettings {
 export interface FurnaceInfo {
   level: number
   tokens: number
+  /** Agents working now: the hover says tokens are on their way before the first ones land. */
+  working?: number
 }
 
 export const COLD: FurnaceInfo = { level: 0, tokens: 0 }
@@ -49,6 +51,7 @@ export interface AgentInfo {
 
 /** Agent sessions across all of Orca, from Agent Session History. */
 export interface SessionStats {
+  /** Agents working right now across Orca (status `working`). */
   running: number
   last24h: number
   /** Orca returned a partial list: the 24h figure is a floor. */
@@ -126,7 +129,7 @@ export function buildActivity(
     sessions24h: formatCount(sessions.last24h, sessions.truncated),
     heat: String(furnace.level),
     tokens: formatTokens(furnace.tokens),
-    furnace: describeFurnace(furnace.tokens)
+    furnace: describeFurnace(furnace.tokens, furnace.working ?? 0)
   }
   activity.details = fitText(workspace ? fill(settings.detailsTemplate, values) : settings.idleDetails)
   activity.state = fitText(fill(settings.stateTemplate, values))

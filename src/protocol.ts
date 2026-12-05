@@ -12,7 +12,7 @@ declare module 'orca' {
     hidden: boolean
     /** Hidden by a plain entry covering every host the project is on. */
     everywhere: boolean
-    /** A paired Orca server's project, remembered from visiting one of its workspaces. */
+    /** A remote host's project, remembered from visiting one of its workspaces. */
     learned: boolean
     /** The focused workspace is in this project. */
     current: boolean
@@ -28,7 +28,7 @@ declare module 'orca' {
     lastError: string | null
     /** `*` is on the hidden list: no project name ever reaches Discord. */
     hideAll: boolean
-    /** Paired Orca servers seen, with the name given each in the panel ('' for none). */
+    /** Remote hosts seen, with the name given each in the panel ('' for none). */
     servers: { host: string; label: string; name: string }[]
     /** Projects live on more than one host, so rows show where each one is. */
     multipleHosts: boolean
@@ -41,7 +41,7 @@ declare module 'orca' {
     'presence.get': { output: PresenceState }
     /** Hides one project from Discord, or shows it again. */
     'presence.setHidden': { input: { name: string; host: string | null; hidden: boolean }; output: PresenceState }
-    /** Names a paired Orca server in the panel; '' clears it. */
+    /** Names a remote host in the panel; '' clears it. */
     'presence.nameServer': { input: { host: string; name: string }; output: PresenceState }
     /** Drops a remembered server project from the panel (it comes back if you visit it again). */
     'presence.forget': { input: { name: string; host: string }; output: PresenceState }
