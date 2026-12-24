@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "discord-presence",
   "name": "Discord Rich Presence",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Shows what you're doing in Orca as your Discord status: \"Orca - Swimming in {repo}\", agents working right now, sessions in the past 24 hours, tokens lately and ever, and a furnace fed by them.",
   "cover": {
     "path": "media/cover.png",

@@ -1,5 +1,5 @@
 // The worker over a mock Orca host and a fake Discord socket.
-import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { decodeFrames, encodeFrame, OP_FRAME, OP_HANDSHAKE, transport, type IpcSocket } from './discordIpc'
 import * as main from './worker'
 
@@ -217,5 +217,83 @@ test('a restart keeps the furnace warm instead of starting cold', async () => {
   assert.match(activity.state, /^120K tokens in 10 min/)
   assert.notEqual(activity.assets.large_image, 'furnace_0')
   assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+/** What a previous run saved: five billion tokens from sessions Orca no longer lists. */
+const savedLifetime = (now: number) => ({ sessions: {}, retired: 5_000_000_000, retiredUntil: now - 30 * DAY, seenUntil: now - DAY, floor: false })
+const statusChanged = { workspaceId: null, paneKey: 'p', state: 'working' as const, receivedAt: Date.now() }
+
+test('an agent event during start-up does not count over the saved lifetime', async () => {
+  const sent = fakeDiscord()
+  const now = Date.now()
+  const host = mockHost({
+    settings: { clientId: '1234567890' },
+    storage: { lifetimeTokens: savedLifetime(now) },
+    results: {
+      // Slow, so the event below is handled before start-up reaches the saved count.
+      'workspace.readContext': () => new Promise((resolve) => setTimeout(() => resolve(null), 200)),
+      'workspace.list': { workspaces: [], truncated: false },
+      'agent.listSessions': { sessions: [{ ...session('s', false, now), totalTokens: 1_000_000 }], truncated: false }
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  await worker.emit('agent.status.changed', statusChanged)
+  await until(() => sent.some((f) => f.data?.cmd === 'SET_ACTIVITY'))
+  const activity = sent.filter((f) => f.data?.cmd === 'SET_ACTIVITY').at(-1)?.data.args.activity
+  assert.match(activity.state, / 5B lifetime$/)
+  const saved = host.data().storage.lifetimeTokens as { retired: number; sessions: Record<string, unknown> }
+  assert.equal(saved.retired, 5_000_000_000)
+  assert.ok('s' in saved.sessions, 'the new session is added to the saved count')
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('stopping before the saved lifetime has loaded leaves it alone', async () => {
+  fakeDiscord()
+  const now = Date.now()
+  const stored = savedLifetime(now)
+  const host = mockHost({
+    settings: { clientId: '1234567890' },
+    storage: { lifetimeTokens: stored },
+    results: {
+      'workspace.readContext': () => new Promise((resolve) => setTimeout(() => resolve(null), 200)),
+      'workspace.list': { workspaces: [], truncated: false },
+      'agent.listSessions': { sessions: [], truncated: false }
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  await worker.deactivate()
+  await flush()
+  assert.deepEqual(host.data().storage.lifetimeTokens, stored)
+})
+
+test('a saved lifetime that fails to load is not replaced, and is read again', async () => {
+  const sent = fakeDiscord()
+  const now = Date.now()
+  let failing = true
+  const host = mockHost({
+    settings: { clientId: '1234567890' },
+    results: {
+      'workspace.readContext': null,
+      'workspace.list': { workspaces: [], truncated: false },
+      'agent.listSessions': { sessions: [{ ...session('s', false, now), totalTokens: 1_000_000 }], truncated: false },
+      'storage.get': (params: { key: string }) => {
+        if (failing) throw hostError('unavailable', 'storage is not ready')
+        return { value: params.key === 'lifetimeTokens' ? savedLifetime(now) : null }
+      }
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  await flush()
+  // The handler fails too (it reads storage for the busiest rate); only the saves matter here.
+  await worker.emit('agent.status.changed', statusChanged).catch(() => {})
+  await flush()
+  assert.equal(host.callsOf('storage.set').length, 0, 'nothing is saved while the saved count is out of reach')
+  failing = false
+  await worker.emit('agent.status.changed', statusChanged)
+  await until(() => / 5B lifetime$/.test(sent.filter((f) => f.data?.cmd === 'SET_ACTIVITY').at(-1)?.data.args.activity.state ?? ''))
+  assert.match(sent.filter((f) => f.data?.cmd === 'SET_ACTIVITY').at(-1)?.data.args.activity.state, / 5B lifetime$/)
+  assert.equal((host.data().storage.lifetimeTokens as { retired: number }).retired, 5_000_000_000)
   await worker.deactivate()
 })
