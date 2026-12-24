@@ -80,6 +80,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   let meterSavedAt = 0
   let lifetime: Lifetime = readLifetime(null)
   let lifetimeSaved = ''
+  /** Set once the saved meter and lifetime count are in memory; nothing is counted or saved before. */
+  let storedLoaded = false
+  let storedLoad: Promise<void> | null = null
   let peak: Peak | null = null
   let peakLoaded = false
   /** The application id the open connection handshook with. */
@@ -232,6 +235,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (tokensRun) return tokensRun
     tokensRun = (async () => {
       try {
+        await loadStored()
         const page = await orca.host.call('agent.listSessions', { limit: SESSION_LIMIT })
         meter = observe(meter, page.sessions, clock.now())
         lifetime = observeLifetime(lifetime, [page], clock.now())
@@ -245,8 +249,29 @@ export default function activate(orca: OrcaWorkerApi): void {
     return tokensRun
   }
 
+  /**
+   * Loads the saved meter and lifetime count, once. Every read waits for it and nothing is saved
+   * until it succeeds: a read or a save that ran first would write a fresh count over the saved
+   * one. A failed load is tried again by the next read.
+   */
+  function loadStored(): Promise<void> {
+    storedLoad ??= (async () => {
+      const storedMeter = await orca.storage.get(METER_KEY)
+      const storedLifetime = await orca.storage.get(LIFETIME_KEY)
+      meter = resumeMeter(readMeter(storedMeter), clock.now())
+      lifetime = readLifetime(storedLifetime)
+      lifetimeSaved = JSON.stringify(lifetime)
+      storedLoaded = true
+    })().catch((error) => {
+      storedLoad = null
+      throw error
+    })
+    return storedLoad
+  }
+
   /** Saves the rolling window and lifetime count at most every METER_SAVE_MS (or now, with `force`). */
   async function saveMeter(force = false): Promise<void> {
+    if (!storedLoaded) return
     const now = clock.now()
     if (!force && now - meterSavedAt < METER_SAVE_MS) return
     meterSavedAt = now
@@ -268,6 +293,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!force && clock.now() - sessionsAt < SESSIONS_MAX_AGE_MS) return
     sessionsAt = clock.now()
     try {
+      await loadStored()
       const since = clock.now() - DAY_MS
       const global = await orca.host.call('agent.listSessions', { limit: SESSION_LIMIT })
       const pages: SessionPage[] = [global]
@@ -293,6 +319,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       lifetime = observeLifetime(lifetime, pages, clock.now())
       await saveMeter()
     } catch (error) {
+      // The saved count didn't load: try again on the next read, not in 30 s.
+      if (!storedLoaded) sessionsAt = 0
       orca.log(`agent.listSessions: ${(error as Error).message}`)
     }
   }
@@ -673,9 +701,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       agents = await readAgents()
     }
     await readWorking()
-    meter = resumeMeter(readMeter(await orca.storage.get(METER_KEY)), clock.now())
-    lifetime = readLifetime(await orca.storage.get(LIFETIME_KEY))
-    lifetimeSaved = JSON.stringify(lifetime)
     await readSessions(true)
     await ensureConnected()
     await push()
